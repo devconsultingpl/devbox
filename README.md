@@ -377,6 +377,11 @@ and slr from it on the first `up` after a pin moves:
 $ git -C <slr checkout> archive HEAD | tar -x -C ~/.cache/devbox/slr-src
 ```
 
+Nothing refreshes that tree for you, and a `git archive` export carries no `.git`, so
+the snapshot cannot say which commit it holds. `devbox doctor` reports it — a git
+checkout when `SLR_SRC` points at one, otherwise its age — and `up` warns once it is
+older than 30 days. A silently stale cache means every box ships an old slr.
+
 ## Layout
 
 | Path | What it is |

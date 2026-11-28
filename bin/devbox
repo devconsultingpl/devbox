@@ -222,6 +222,34 @@ profile_harness() {
   echo "${harness:-none}"
 }
 
+# A profile that maps `slr: ${SLR_SRC}` needs slr's source tree as a build context.
+profile_needs_slr() {
+  grep -q 'slr:[[:space:]]*\${SLR_SRC' "$profile_file"
+}
+
+# The slr source is a snapshot, never a checkout: `git archive` output carries no
+# .git, so the tree cannot say which commit it came from, and nothing refreshes it.
+# Its age is the only provenance there is, and a stale one is silent — the box ships
+# that slr into every session. Found 2026-11-27: the cache was ten weeks old and
+# `slr version` reported `unknown` because the snapshot predated the fix for it.
+# Prints one line; returns 0 fresh, 1 stale, 2 absent.
+slr_source_state() {
+  if [ ! -d "$slr_src" ]; then
+    echo "slr source is missing at $slr_src — this profile builds slr from it; refresh with: git -C <slr checkout> archive HEAD | tar -x -C $slr_src"
+    return 2
+  fi
+  if [ -d "$slr_src/.git" ]; then
+    echo "slr source $slr_src at $(dgit -C "$slr_src" rev-parse --short HEAD 2>/dev/null || echo 'a git tree with no readable HEAD')"
+    return 0
+  fi
+  if [ -n "$(find "$slr_src" -type f -mtime -30 -print -quit 2>/dev/null)" ]; then
+    echo "slr source $slr_src — snapshot, no git metadata, updated within 30 days"
+    return 0
+  fi
+  echo "slr source $slr_src is a snapshot with no git metadata, older than 30 days — every box built from this profile ships that slr silently; refresh with: git -C <slr checkout> archive HEAD | tar -x -C $slr_src"
+  return 1
+}
+
 # The harness name selects a script; without that check a typo is accepted here,
 # materialises 15 MB, stamps an image and only then fails at the Dockerfile COPY.
 require_harness_script() {
@@ -392,6 +420,9 @@ doctor() {
     die "doctor failed — $profile violates I1–I4"
   fi
   echo "devbox doctor: ok — profile $profile, harness $harness, worktree $worktree, gitdir $gitdir"
+  if profile_needs_slr; then
+    slr_source_state | sed 's/^/devbox doctor: /'
+  fi
   if [ "$harness" != none ]; then
     if [ "$payload_ready" = 1 ]; then
       printf '%s\n' "$agent_sources" | sed 's/^/devbox doctor: source /'
@@ -443,6 +474,10 @@ case "$verb" in
     # I1–I4 violation — it only makes the build impossible (0004 D2).
     harness=$(profile_harness)
     require_harness_script "$harness"
+    # A stale snapshot is a stale toolchain with no other symptom (see doctor).
+    if profile_needs_slr && ! slr_note=$(slr_source_state); then
+      echo "devbox: $slr_note" >&2
+    fi
     if [ "$harness" != none ]; then
       prepare_agent_payload || die "agent payload unavailable — up refused"
       "$model_proxy" ensure || die "model proxy unavailable — a box cannot reach a model without it"

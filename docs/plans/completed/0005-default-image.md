@@ -541,3 +541,18 @@ recording *why* the compiler and dev headers stay in the shipped layer — the d
 answer to open question 1, previously only in this log, was worth nothing to someone
 editing the apt line and trimming for size. No behaviour change; the file's budget row
 above keeps its original wording as history.
+
+### 2026-11-27 — follow-up: the slr source's provenance, and the two unrun suites
+
+The retro's last question ("which projects still need work?") turned up a **devbox** gap of
+its own: `~/.cache/devbox/slr-src` was populated on 2026-09-26 and nothing refreshes or
+reports it, so every `default` box was shipping a ten-week-old slr — visible only as
+`slr version` saying `unknown`, because that snapshot predated the fix that names a
+git-metadata-free tree instead. Now `doctor` reports the source (a git checkout's commit
+when `SLR_SRC` points at one, otherwise the snapshot's age, or its absence) and `up` warns
+once it is older than 30 days; README and AGENTS carry the refresh command and the fact
+that nothing does it for you. `tests/doctor.test.sh` pins the absent case (28 ok).
+
+**Suites not run at delivery now are:** `tests/credentials.test.sh` 23 passed / 0 failed
+(live token, real box), `tests/work.test.sh` 7 passed / 0 failed (a detached workflow run
+through the proxy).

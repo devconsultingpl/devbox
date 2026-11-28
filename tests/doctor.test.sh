@@ -49,6 +49,12 @@ expect ok base env DEVBOX_PROFILES_DIR="$root/profiles"
 expect ok default env DEVBOX_PROFILES_DIR="$root/profiles"
 expect ok go-postgres env DEVBOX_PROFILES_DIR="$root/profiles"
 
+# The slr source is a snapshot with no git metadata and nothing refreshes it, so
+# doctor reports what it holds. Its absence breaks a build without breaking an
+# invariant — the same shape as a missing agent source.
+expect ok default env DEVBOX_PROFILES_DIR="$root/profiles" SLR_SRC="$work/absent-slr"
+message "slr source is missing" slr-absent
+
 # I1 — the only host path is the project.
 profile i1-host-bind '    volumes: ["/etc:/host-etc:ro"]'
 expect deny i1-host-bind

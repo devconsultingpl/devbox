@@ -85,6 +85,10 @@ redirection at a shared host path; if one could have been written, verify it was
   the CLI's path, and picking a `DOCKER_CONFIG` from the air builds with the legacy builder.
 - `slr`'s source is private while this repo is public, so `images/default` takes it as a
   build context from `~/.cache/devbox/slr-src` (`SLR_SRC`, defaulted in `bin/devbox`).
+  Nothing refreshes it and `git archive` carries no `.git`, so the tree cannot name its
+  commit: `doctor` reports a checkout or the snapshot's age and `up` warns past 30 days
+  (found 2026-11-27 — ten weeks stale, and the box's `slr version` said `unknown` because
+  the snapshot predated the fix for exactly that).
 - `slr` runs in-container against **SBCL 2.6.9 built from source** (`./install.sh
   --prefix=/usr/local`); SBCL publishes no arm64 binary, so the image bootstraps 2.6.9
   with the distribution's 2.2.9 and purges it afterwards. virtiofs makes
