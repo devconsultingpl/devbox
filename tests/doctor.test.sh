@@ -43,10 +43,10 @@ message() { # message <pattern> <label> — assert what the last doctor run said
 
 profile() { printf 'services:\n  devbox:\n%s\n' "$2" > "$work/profiles/$1.yaml"; }
 
-# The canonical profiles must be clean (sbcl also proves a type=volume mount is
+# The canonical profiles must be clean (default also proves a type=volume mount is
 # not an I1 violation — criterion 2, D10).
 expect ok base env DEVBOX_PROFILES_DIR="$root/profiles"
-expect ok sbcl env DEVBOX_PROFILES_DIR="$root/profiles"
+expect ok default env DEVBOX_PROFILES_DIR="$root/profiles"
 expect ok go-postgres env DEVBOX_PROFILES_DIR="$root/profiles"
 
 # I1 — the only host path is the project.

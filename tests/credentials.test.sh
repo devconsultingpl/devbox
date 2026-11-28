@@ -29,7 +29,7 @@ project=$work/project
 
 box=""
 cleanup() {
-  [ -n "$box" ] && "$devbox" down sbcl "$project" >/dev/null 2>&1 || true
+  [ -n "$box" ] && "$devbox" down default "$project" >/dev/null 2>&1 || true
   find "$work" -depth -delete 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -72,11 +72,11 @@ git -C "$project" commit -qm init
 check "model proxy starts on loopback" "$proxy" ensure
 says "127.0.0.1:" "model proxy reports its loopback listener"
 
-check "an agent box comes up with a live token" "$devbox" up sbcl "$project"
+check "an agent box comes up with a live token" "$devbox" up default "$project"
 box=$(docker ps --format '{{.Names}} {{.Label "com.docker.compose.project"}}' |
   awk -v p="devbox-project-" 'index($2, p) == 1 { print $1; exit }')
 if [ -z "$box" ]; then
-  printf 'FAIL  the box has no container — the image predates the harness change; run: %s up sbcl %s --rebuild\n' "$devbox" "$project"
+  printf 'FAIL  the box has no container — the image predates the harness change; run: %s up default %s --rebuild\n' "$devbox" "$project"
   exit 1
 fi
 

@@ -181,19 +181,6 @@ else
   gitdir=$project/.git
 fi
 
-# D5 — a repo carrying a git extension the image's git cannot read is refused
-# before anything starts, instead of being discovered by the agent mid-run.
-refuse_unknown_extensions() {
-  [ -n "$top" ] || return 0
-  extensions=$(dgit -C "$worktree" config --local --get-regexp '^extensions\.' 2>/dev/null | awk '{print $1}' || true)
-  for ext in $extensions; do
-    case "$ext" in
-      extensions.relativeworktrees|extensions.refstorage|extensions.compatobjectformat)
-        die "repository uses $ext, which the image's git (2.43) cannot read — recreate the worktree without relative paths and retry" ;;
-    esac
-  done
-}
-
 # D4 — `up` mounts the hooks directory read-only, so it has to exist; and the
 # worktree home is kept out of git's status through the shared exclude file,
 # never by editing a tracked .gitignore.
@@ -241,6 +228,19 @@ require_harness_script() {
   [ "$1" = none ] && return 0
   [ -f "$repo/harnesses/$1.sh" ] ||
     die "no harness script for '$1' — expected $repo/harnesses/$1.sh"
+}
+
+# ADR 0003 — the toolchain layer is a build input the payload sources do not
+# describe: the profile chooses it, and every version pin (SBCL, git, qlot, ocicl,
+# Roswell, jq, quicklisp, node, pi, playwright) lives in a Dockerfile or a harness
+# script. Digesting those files is what makes an edited pin rebuild instead of
+# reusing a stale image, so `--rebuild` is an override again rather than a habit.
+toolchain_fingerprint() {
+  { printf '%s\n' "$profile_file"
+    find "$repo/images" -type f -name Dockerfile -print
+    find "$repo/harnesses" -maxdepth 1 -type f -name '*.sh' -print
+  } | LC_ALL=C sort | while IFS= read -r file; do cat "$file"; done |
+    shasum -a 256 | cut -c1-16
 }
 
 # 0004 D2/D3 — materialise both sources into build contexts and stamp the result.
@@ -295,8 +295,15 @@ prepare_agent_payload() {
   done
   mv "$sources.tmp.$$" "$sources"
   agent_sources=$(cat "$sources")
-  agent_stamp=$(printf '%s\nharness=%s\nbrowser=%s\n' \
-    "$agent_sources" "$(profile_harness)" "$browser_mode" | shasum -a 256 | cut -c1-16)
+  # ADR 0003 — the toolchain layer is a build input the payload sources do not
+  # describe: the profile chooses it, and every version pin (SBCL, qlot, ocicl,
+  # Roswell, jq, quicklisp, node, pi, playwright) lives in a Dockerfile or a
+  # harness script. Digesting those files is what makes an edited pin rebuild
+  # instead of reusing a stale image, so `--rebuild` is an override again rather
+  # than a habit.
+  agent_stamp=$(printf '%s\ntoolchain=%s\nharness=%s\nbrowser=%s\n' \
+    "$agent_sources" "$(toolchain_fingerprint)" "$(profile_harness)" "$browser_mode" |
+    shasum -a 256 | cut -c1-16)
   pi_ext_source=$(sed -n 's/^pi-extensions //p' "$sources")
   skillset_source=$(sed -n 's/^skillset //p' "$sources")
   # Where the contexts are, as this script alone resolved them: an ambient
@@ -334,7 +341,6 @@ compose() {
 # already resolved before anything is checked (criterion 2).
 doctor() {
   command -v jq >/dev/null 2>&1 || die "doctor needs jq (brew install jq)"
-  refuse_unknown_extensions
   [ -d "$gitdir/hooks" ] ||
     die "D4: $gitdir/hooks does not exist — its read-only mount would create a host directory; run: devbox up $profile $worktree"
   # 0004 D3 — the stamp `up` would build is computed before the config is read and
@@ -432,7 +438,6 @@ esac
 
 case "$verb" in
   up)
-    refuse_unknown_extensions
     prepare_gitdir
     # Report, not exit: doctor calls this too, and a missing checkout is not an
     # I1–I4 violation — it only makes the build impossible (0004 D2).
@@ -442,6 +447,11 @@ case "$verb" in
       prepare_agent_payload || die "agent payload unavailable — up refused"
       "$model_proxy" ensure || die "model proxy unavailable — a box cannot reach a model without it"
       token_file=$(mint_model_token) || die "could not mint a model token under $state_tokens"
+    else
+      # A box with no agent still has a toolchain, and a stale one is the same
+      # stale image: the stamp carries the layer even when the payload is absent.
+      agent_stamp=$(printf 'none\ntoolchain=%s\n' "$(toolchain_fingerprint)" |
+        shasum -a 256 | cut -c1-16)
     fi
     image="devbox/dev-$profile:local"
     current=$(docker image inspect "$image" --format '{{ index .Config.Labels "devbox.agent.stamp" }}' 2>/dev/null || true)

@@ -40,12 +40,12 @@ remembered.
 ## Usage
 
 ```console
-$ devbox up sbcl ~/source/priv/myapp      # build if needed, start detached
-$ devbox up --rebuild sbcl ~/source/priv/myapp   # force the build after editing this repo
-$ devbox shell sbcl ~/source/priv/myapp   # shell into the box
-$ devbox doctor sbcl ~/source/priv/myapp  # validate the effective config
-$ devbox down sbcl ~/source/priv/myapp    # stop, remove, drop slr's volume
-$ devbox down --purge sbcl ~/source/priv/myapp   # also drop service data
+$ devbox up default ~/source/priv/myapp      # build if needed, start detached
+$ devbox up --rebuild default ~/source/priv/myapp   # force the build after editing this repo
+$ devbox shell default ~/source/priv/myapp   # shell into the box
+$ devbox doctor default ~/source/priv/myapp  # validate the effective config
+$ devbox down default ~/source/priv/myapp    # stop, remove, drop slr's volume
+$ devbox down --purge default ~/source/priv/myapp   # also drop service data
 
 $ devbox policy review-only ~/source/priv/myapp   # no commits inside; propose instead
 $ devbox policy --list
@@ -58,20 +58,29 @@ Profiles live in `profiles/`:
 
 | Profile | Toolchain | Agent |
 |---|---|---|
+| `default` | SBCL + slr, qlot, quicklisp, ocicl, Roswell, python3, jq, make/gcc, psql client | pi, the `@joozik/*` packages, skillset, browser |
 | `base` | bare Ubuntu shell (git, zsh, rg, tmux, curl, wget, …) | none |
-| `sbcl` | SBCL + slr | pi, the `@joozik/*` packages, skillset, browser |
 | `go-postgres` | Go + a postgres 17 service | the same agent |
+
+`default` is the box for ordinary work: one image with what you reach for without
+thinking, so a project-specific layer is the exception rather than the starting
+point. Every tool in it is a **current upstream release pinned by `ARG`**, not
+whatever the Ubuntu freeze left behind — SBCL is built from source (upstream ships
+no arm64 binary) rather than accepting the distribution's 2.2.9, `jq` is the
+upstream static binary rather than 1.7, and the harness carries the current node LTS
+with its matching pi and playwright.
 
 The toolchain layer is `images/<name>/Dockerfile`, built `FROM base`; the **agent
 arrives with the harness**, not with the toolchain, which is why `base` is a bare
-shell and the other two carry the full payload. A profile is a compose override
+shell and the others carry the full payload. A profile is a compose override
 merged onto `compose/devbox.compose.yaml`, and its harness is chosen with
 `ARG HARNESS` at the base layer.
 
-**Adding a toolchain** (python, rust, another database) is two files: `images/<name>/Dockerfile`
-with `FROM base`, and `profiles/<name>.yaml` with `HARNESS: pi` when the box should
-also carry the agent. There is no toolchain-free agent profile yet: to work with
-only the agent, use `sbcl` or add a profile whose Dockerfile is just `FROM base`.
+**When a project needs more** (a language runtime, a database, a service), add a
+profile: `images/<name>/Dockerfile` with `FROM base`, and `profiles/<name>.yaml`
+with `HARNESS: pi` when the box should also carry the agent. `go-postgres` is the
+worked example. Reaching for that is a decision made after a real gap shows up in a
+session, not a default.
 
 A project with no repository gets one initialised; a path *inside* another
 repository is refused rather than nested.
@@ -86,8 +95,8 @@ box — a host-resident credential and a proxy, so the box never holds one — i
 [Model credentials](#model-credentials-the-keychain) below.
 
 ```console
-$ devbox up sbcl ~/source/priv/myapp      # shell needs a running box
-$ devbox shell sbcl ~/source/priv/myapp
+$ devbox up default ~/source/priv/myapp      # shell needs a running box
+$ devbox shell default ~/source/priv/myapp
 box$ pi                      # then /login, or: API key in pi's env for this run only
 ```
 
@@ -101,13 +110,15 @@ variant.
 Two things to know before you rely on it. A session sees the payload **as built**:
 edits to your `pi-extensions`/`skillset` checkouts reach the box at the next `up`
 (which rebuilds itself when their content changed), never mid-session. And the box
-is deliberately smaller than a workstation — no Docker socket (I2), and no Python,
-`jq`, `make` or C compiler unless a profile adds them — which is why *this* repo's
-test suite runs on the host rather than inside a box.
+is fenced, not minimal: it carries a working toolchain, and what it does *not* have
+is by boundary rather than by size — no Docker socket (I2), no host credentials
+(I4, I5), no sibling projects on disk (I1). *This* repo's own test suite still runs
+on the host, because it drives the container runtime that the box deliberately does
+not have.
 
 ## The agent payload
 
-A profile whose harness is an agent (`sbcl`, `go-postgres`) builds that agent from
+A profile whose harness is an agent (`default`, `go-postgres`) builds that agent from
 **your checkouts**, never from whatever npm published: `PIEXT_REPO` (default
 `~/source/priv/pi-extensions`) and `SKILLSET_REPO` (default
 `~/source/priv/skillset`). `up` copies each into a build context under
@@ -122,16 +133,17 @@ block, a GitHub token) — reported by filename, never by value, because the ima
 layer is shared by every box built from the profile.
 
 The result is identified by a **stamp**: per source, its commit plus a digest of
-the materialised file set, plus the two build inputs the sources do not describe
-— the harness and the browser mode — so `DEVBOX_BROWSER=full` rebuilds instead of
-reusing a headless image. `up` builds when the image's stamp
+the materialised file set, plus the build inputs the sources do not describe — the
+profile, every `images/*/Dockerfile`, every `harnesses/*.sh`, and the browser mode —
+so a version pin, an added apt package or `DEVBOX_BROWSER=full` rebuilds instead of
+reusing a stale image. `up` builds when the image's stamp
 (`devbox.agent.stamp`) differs from the current one and reuses the image
 otherwise, so a dirty edit, a new untracked file and a deletion each rebuild,
 while an ignored file never does. `devbox doctor` prints the stamp it would
 build, and the image keeps a `/opt/devbox/agent/SOURCES` record beside the label.
-This repo's own
-Dockerfiles and harness scripts are outside the stamp: edit one and use
-`devbox up --rebuild`.
+Editing this repo's own Dockerfiles or harness scripts moves the stamp like any
+other build input, so `--rebuild` is an override for a build that must not be
+trusted, not a habit the stamp depends on (ADR `0003`).
 
 Inside the box the payload lands under `/opt/devbox/agent/`: eleven `@joozik/*`
 workspace packages as local paths — flow, flow-workflow and flow's six sibling
@@ -260,10 +272,10 @@ readable item rather than start a box that cannot think.
 A brief in, a review-ready artifact out, nobody watching:
 
 ```console
-$ devbox work sbcl ~/source/priv/myapp docs/plans/0007-thing.md   # up, then run it detached
+$ devbox work default ~/source/priv/myapp docs/plans/0007-thing.md   # up, then run it detached
 $ devbox watch ~/source/priv/myapp                                # notify, then exit
 # …walk away…
-$ devbox attach sbcl ~/source/priv/myapp                          # look in whenever you like
+$ devbox attach default ~/source/priv/myapp                          # look in whenever you like
 ```
 
 `work` brings the box up, starts an interactive `pi` in a detached tmux session, waits for
@@ -297,9 +309,8 @@ criterion (or the code), then re-run; nothing retries forever.
 the invariants above: a bind mount outside the worktree/gitdir allow-list, a
 hooks mount that is writable or missing, a Docker socket, `privileged`, added
 capabilities, host namespaces, a top-level volume that is really a host path, or
-canonical config that resolves inside the worktree. It also refuses a repository
-carrying a git extension the image's git cannot read, before anything starts.
-Docker-managed `type=volume` mounts are storage rather than host paths, so they
+canonical config that resolves inside the worktree. Docker-managed `type=volume`
+mounts are storage rather than host paths, so they
 pass. It exits non-zero naming every violation; `tests/doctor.test.sh` runs one
 violating config per invariant alongside the clean profiles.
 
@@ -307,7 +318,7 @@ violating config per invariant alongside the clean profiles.
 
 ```console
 $ git -C ~/source/priv/myapp worktree add .devbox/wt/feat-a -b feat-a
-$ devbox up sbcl ~/source/priv/myapp/.devbox/wt/feat-a
+$ devbox up default ~/source/priv/myapp/.devbox/wt/feat-a
 $ devbox up base ~/source/priv/myapp/.devbox/wt/feat-b   # same repo, at the same time
 ```
 
@@ -319,10 +330,12 @@ metadata is rewritten. `up` appends `.devbox/` to the gitdir's `info/exclude` wh
 hosts the worktree home, so it never appears as untracked; other repositories are
 left untouched.
 
-Two limits. A subdirectory of a worktree is refused (point devbox at the worktree
-root), and a repository carrying a git extension the image's git does not
-understand — for example one created with `git worktree add --relative-paths` on
-git ≥ 2.48 — is refused by `up` and `doctor` rather than half-started.
+One limit. A subdirectory of a worktree is refused — point devbox at the worktree
+root. A repository written by a *newer* git than the image's is not: the image
+builds the current upstream git (2.56.1) rather than the distribution's, so
+`git worktree add --relative-paths` and the reftable backend are readable from the
+first command. Raising `GIT_VERSION` in `images/base/Dockerfile` is how the box
+follows a host that has moved ahead.
 
 ## Commit policy
 
@@ -356,8 +369,9 @@ the Apple-Silicon CLI does not search that path — `jq` for `doctor`, `git` (�
 at the project (a repository is initialised when missing), the worktree's repository
 on the same filesystem, and the two agent sources (see
 [The agent payload](#the-agent-payload); `PIEXT_REPO` and `SKILLSET_REPO` override
-their locations). The `sbcl` profile also needs slr's source tree as a
-build context, since that repo is private and this one is public:
+their locations). Every agent profile also needs slr's source tree as a build
+context, since that repo is private and this one is public — `default` builds SBCL
+and slr from it on the first `up` after a pin moves:
 
 ```console
 $ git -C <slr checkout> archive HEAD | tar -x -C ~/.cache/devbox/slr-src
@@ -370,7 +384,7 @@ $ git -C <slr checkout> archive HEAD | tar -x -C ~/.cache/devbox/slr-src
 | `bin/devbox` | the CLI: `up`, `shell`, `down`, `doctor`, `policy` |
 | `compose/devbox.compose.yaml` | the canonical compose skeleton |
 | `profiles/*.yaml` | per-profile overrides: toolchain, harness, services |
-| `images/*/Dockerfile` | toolchain layers (`base` → `sbcl`, `go`, …) |
+| `images/*/Dockerfile` | toolchain layers (`base` → `default`, `go`, …) |
 | `harnesses/*.sh` | the harness seam: exactly one applied per image |
 | `harnesses/lib/agent-payload.sh` | materialising, guarding and stamping the agent's sources |
 | `images/payload-empty/` | the empty context a `none` build receives instead of them |

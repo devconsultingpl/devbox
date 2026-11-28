@@ -140,14 +140,21 @@ refute "an unreadable policy refuses up" "$devbox" up base "$b"
 says "unreadable commit policy" "unreadable policy message"
 "$devbox" policy commits-allowed "$b" >/dev/null
 
-echo "--- a repository with an unreadable git extension"
+echo "--- a repository written by a newer git (relative worktree)"
+# Before 0005 the image's git was the distribution's 2.43 and this was refused up
+# front. The image now builds the current upstream git, so the case that guard
+# existed for is the case that has to work — proven in the box, not by a name list.
 repo extension
 git -C "$work/extension" worktree add -q --relative-paths .devbox/wt/rel -b rel
 rel="$work/extension/.devbox/wt/rel"
-refute "up refuses a relative worktree" "$devbox" up base "$rel"
-says "extensions.relativeworktrees" "the refusal names the extension"
-refute "doctor refuses it too" "$devbox" doctor base "$rel"
-check "nothing was started for it" test -z "$(container "$rel")"
+up "$rel"
+relbox=$(container "$rel")
+check "the box is running" test -n "$relbox"
+check "the box's git reads a relative worktree" \
+  sh -c "docker exec '$relbox' sh -c 'cd \"$rel\" && git status --porcelain'"
+check "the box's git is a current upstream release, not the distribution's 2.43" \
+  sh -c "docker exec '$relbox' git --version | grep -qE 'git version 2\\.(4[89]|5[0-9])\\.'"
+check "doctor agrees once the gitdir's hooks exist" "$devbox" doctor base "$rel"
 
 echo "--- a worktree name the compose slug rewrites"
 repo dotted

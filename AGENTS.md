@@ -68,9 +68,11 @@ redirection at a shared host path; if one could have been written, verify it was
   Without buildx, `docker build` silently uses the legacy builder, which parses heredocs and
   writes **empty** files — an empty in-image file means the wrong builder, not a wrong
   Dockerfile.
-- `slr`'s source is private while this repo is public, so `images/sbcl` takes it as a build
-  context from `~/.cache/devbox/slr-src` (export line in `profiles/sbcl.yaml`).
-- `slr` runs in-container (apt `sbcl` + `./install.sh --prefix=/usr/local`); virtiofs makes
+- `slr`'s source is private while this repo is public, so `images/default` takes it as a
+  build context from `~/.cache/devbox/slr-src` (`SLR_SRC`, defaulted in `bin/devbox`).
+- `slr` runs in-container against **SBCL 2.6.9 built from source** (`./install.sh
+  --prefix=/usr/local`); SBCL publishes no arm64 binary, so the image bootstraps 2.6.9
+  with the distribution's 2.2.9 and purges it afterwards. virtiofs makes
   listing `.slr/` error `EINVAL` on the socket node, the host cannot reach the container's
   listener, and host-side and container `slr` on one project interfere via the shared
   `.slr/` markers. `.slr/` is a volume under the worktree's own path, named per worktree.
@@ -85,21 +87,33 @@ redirection at a shared host path; if one could have been written, verify it was
   `git ls-files --cached --others --exclude-standard`, and identified by a stamp —
   per source, commit plus a digest of that file set — written to
   the image label `devbox.agent.stamp` (and a `/opt/devbox/agent/SOURCES` record the
-  CLI does not read back). The stamp also covers the harness name and the browser
-  mode, so `DEVBOX_BROWSER=full` rebuilds. `up` rebuilds exactly when it moves;
-  this repo's own images and harnesses are outside it, so `--rebuild` after editing
-  them.
+  CLI does not read back). The stamp also covers the harness name, the browser mode
+  and a digest of the toolchain layer — the profile, every `images/*/Dockerfile` and
+  every `harnesses/*.sh` — so a version pin, an apt package or
+  `DEVBOX_BROWSER=full` rebuilds (ADR 0003). `up` rebuilds exactly when it moves;
+  `--rebuild` is the override for a build that must not be trusted.
 - pi-extensions installs with `npm install`, never `npm ci`: an untracked workspace
   member added to the tree (ordinary dirty work, which D2 exists to ship) makes
   `npm ci` refuse it. skillset is a single package and still uses `npm ci`.
-- The lean agent image is 2.03 GB and a cold build 1 m 48 s (measured 2026-11-14,
-  base+sbcl, `--no-cache`). The browser is Playwright's `chromium-headless-shell`
+- The `default` image is **3.02 GB** with a **718 s** build-step total (measured
+  2026-11-27, harness + toolchain from a cold cache): SBCL's source build is 118 s,
+  git's 85 s, qlot 56 s and ocicl 46 s; the CL stack adds ~630 MB (apt 442, SBCL 68,
+  slr 44, qlot 70, ocicl 53, Roswell 19, quicklisp 3) and git ~70 MB — it must be
+  installed with `INSTALL_SYMLINKS=1`, since git's default hardlinks become full
+  copies under `COPY --from` (131 MB measured). Every layer is cached
+  until its own pin moves, and the pins are in the stamp (ADR 0003), so a routine
+  `up` pays none of it. `base`+harness was 2.03 GB / 1 m 48 s before this image
+  existed (2026-11-14). The browser is Playwright's `chromium-headless-shell`
   only, pinned at `/opt/devbox/browser/headless_shell` and exported to the container
   as `PI_PLAYWRIGHT_EXECUTABLE`; `DEVBOX_BROWSER=full` adds full chromium for headed
   work and is part of the stamp, so it rebuilds. `skillset sync` has no target filter, so the box
   also gets its claude-code and opencode artifacts under `/root` — noise inside the
   image, never a host write.
-- Container git is 2.43 while the host may be 2.56: a repo carrying
-  `extensions.relativeworktrees` (written by `git worktree add --relative-paths`) is
-  unreadable in-box, so `up` and `doctor` refuse such a repository up front. `up` also
-  appends `.devbox/` to `<gitdir>/info/exclude`, keeping the worktree home out of status.
+- Container git is **the upstream release, built from source** (`GIT_VERSION` in
+  `images/base/Dockerfile`, 2.56.1 as of 2026-11-27, compiled in its own stage so no
+  compiler or header reaches the shipping layer). It replaced the distribution's 2.43,
+  which could not read `extensions.relativeworktrees` (written by `git worktree add
+  --relative-paths`) or the reftable backend; the name-list guard that refused such
+  repositories is gone with the gap it bridged — a host git ahead of `GIT_VERSION` is
+  the one remaining mismatch, and bumping the pin is the fix. `up` appends `.devbox/` to
+  `<gitdir>/info/exclude`, keeping the worktree home out of status.

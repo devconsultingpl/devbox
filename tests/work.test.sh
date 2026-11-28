@@ -18,7 +18,7 @@ export DOCKER_HOST="unix://$sock" DOCKER_CONFIG="$XDG_STATE_HOME/devbox/docker"
 project=$work/project
 
 cleanup() {
-  "$devbox" down sbcl "$project" >/dev/null 2>&1 || true
+  "$devbox" down default "$project" >/dev/null 2>&1 || true
   find "$work" -depth -delete 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -59,9 +59,9 @@ box() {
 # it stops after one line in that case, so the proof below costs a single short turn rather
 # than a plan's worth of work.
 check "work starts a detached session and submits the workflow" \
-  "$devbox" work sbcl "$project" "a probe with no acceptance criteria"
+  "$devbox" work default "$project" "a probe with no acceptance criteria"
 says "session 'devbox' in the box, no client attached" "the launcher reports the detached session"
-says "devbox attach sbcl $project" "the launcher names the reconnect command"
+says "devbox attach default $project" "the launcher names the reconnect command"
 
 name=$(box)
 if [ -z "$name" ]; then

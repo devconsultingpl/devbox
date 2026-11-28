@@ -17,9 +17,11 @@
 # run time through the environment, from the operator.
 set -eu
 
-node_version=22.19.0
-pi_version=1.6.0
-playwright_version=1.63.0
+node_version=26.13.1
+pi_version=1.6.1
+playwright_version=1.65.1
+# Pinned to the current upstream releases, not the versions that were current when
+# this script was written (plan 0005 D9). node 26 needs libatomic1 in the image.
 
 payload=/opt/devbox/payload
 agent=/opt/devbox/agent
@@ -127,6 +129,11 @@ JSON
 # D1 — every package is a path inside this image, resolved without copying
 # (0004 F2). D5 — the 13 browser tools are `+name` entries, so they are active
 # from the first turn instead of after a /playwright.
+#
+# pi-slr-service is here for the project, not for the box: a Lisp project's own
+# `.pi/settings.json` names it by a path outside the mounted worktree, which the
+# box cannot see. Its three tools register deferred and activate on a project
+# signal, so a non-Lisp box pays one hidden line and nothing else.
 cat > /root/.pi/agent/settings.json <<'JSON'
 {
   "defaultProjectTrust": "always",
@@ -142,7 +149,8 @@ cat > /root/.pi/agent/settings.json <<'JSON'
     "/opt/devbox/agent/pi-extensions/packages/flow-web-tools",
     "/opt/devbox/agent/pi-extensions/packages/pi-subagents",
     "/opt/devbox/agent/pi-extensions/packages/pi-playwright",
-    "/opt/devbox/agent/pi-extensions/packages/pi-permission-system"
+    "/opt/devbox/agent/pi-extensions/packages/pi-permission-system",
+    "/opt/devbox/agent/pi-extensions/packages/pi-slr-service"
   ],
   "defaultTools": [
     "+browser_navigate",

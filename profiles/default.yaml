@@ -1,4 +1,9 @@
-# Profile: sbcl — Common Lisp (SBCL) + slr, harness pi.
+# Profile: default — the working toolchain, harness pi.
+#
+# The box for ordinary work (plan 0005 D1): SBCL + slr, qlot, quicklisp, ocicl,
+# Roswell, python3, jq, make/gcc, psql client, and the agent payload with node and
+# the pinned headless browser. `base` stays harness-free, and a project that needs
+# something more gets its own profile — `go-postgres` is the worked example.
 #
 # Build inputs: `base` (the base image with this profile's harness — A5) and `slr`
 # (slr's source tree; private repo, so a context, never a clone — A3):
@@ -7,6 +12,10 @@
 # `.slr/` is a container-private volume named `devbox-<worktree>-slr` (D10); `down`
 # removes it via that volume's compose labels, from any state (A8, A15). It lives
 # inside the worktree, which is mounted at its own host path (0003 D1).
+#
+# The qlot cache is a volume for the same reason: qlot links each project's
+# `.qlot/` at the shared cache under /root/.cache/qlot, which is on the host side
+# of that link and would dangle after every `down` (plan 0005 D6a).
 services:
   devbox-base:
     build:
@@ -16,13 +25,16 @@ services:
   devbox:
     build:
       context: ${DEVBOX_REPO:?set by bin/devbox}
-      dockerfile: images/sbcl/Dockerfile
+      dockerfile: images/default/Dockerfile
       additional_contexts:
         base: service:devbox-base
         slr: ${SLR_SRC:?set by bin/devbox}
     volumes:
       - devbox-slr:${DEVBOX_WORKTREE:?set by bin/devbox}/.slr
+      - devbox-qlot:/root/.cache/qlot
 
 volumes:
   devbox-slr:
     name: devbox-${DEVBOX_PROJECT_NAME:?set by bin/devbox}-slr
+  devbox-qlot:
+    name: devbox-${DEVBOX_PROJECT_NAME:?set by bin/devbox}-qlot

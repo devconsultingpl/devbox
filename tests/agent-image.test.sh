@@ -10,7 +10,7 @@
 # Scratch state lives under $HOME (colima shares ~ and /tmp/colima only) and is
 # removed with `find -delete`; containers are asserted by compose label, never by
 # a global count. Needs the same prerequisites as the runtime: colima, jq, and
-# slr's source tree (`SLR_SRC`) for the `sbcl` profile.
+# slr's source tree (`SLR_SRC`) for the `default` profile.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,7 +24,7 @@ skillset_repo=${SKILLSET_REPO:-$HOME/source/priv/skillset}
 pi_ext_repo=${PIEXT_REPO:-$HOME/source/priv/pi-extensions}
 
 cleanup() {
-  [ -n "${project:-}" ] && "$devbox" down sbcl "$project" >/dev/null 2>&1 || true
+  [ -n "${project:-}" ] && "$devbox" down default "$project" >/dev/null 2>&1 || true
   [ -n "${project:-}" ] && "$devbox" down base "$project" >/dev/null 2>&1 || true
   find "$work" -depth -delete 2>/dev/null || true
 }
@@ -99,7 +99,7 @@ echo "--- the stamp is content, not a clock (0004 D3)"
 git clone -q "$pi_ext_repo" "$work/piext"
 git clone -q "$skillset_repo" "$work/skillset"
 copy_stamp() { # the stamp of the copies, computed through the real CLI
-  "$devbox" doctor sbcl "$project" | sed -n 's/^devbox doctor: agent stamp //p'
+  "$devbox" doctor default "$project" | sed -n 's/^devbox doctor: agent stamp //p'
 }
 # The box below is built from these clones, not from the live checkouts: the
 # payload is whatever content it is handed, and pinning it here keeps the
@@ -123,16 +123,30 @@ mkdir -p "$work/piext/node_modules"
 printf 'ignored\n' > "$work/piext/node_modules/ignored.js"
 check "an ignored file moves nothing" test "$restored" = "$(copy_stamp)"
 
+# ADR 0003 — the toolchain layer is a build input too: the profile that selects it,
+# every image, and every harness script (the node/pi/playwright pins live there).
+# Proven on a scratch copy of this repo, so the real one is never edited by a test.
+cp -R "$root" "$work/repo-copy"
+repo_stamp() { "$work/repo-copy/bin/devbox" doctor default "$project" |
+  sed -n 's/^devbox doctor: agent stamp //p'; }
+check "the copy's stamp matches the real repo's" test "$(repo_stamp)" = "$(copy_stamp)"
+same_repo=$(repo_stamp)
+printf '\n# stamp probe\n' >> "$work/repo-copy/images/default/Dockerfile"
+check "an edited Dockerfile moves the stamp" test "$same_repo" != "$(repo_stamp)"
+edited_image=$(repo_stamp)
+printf '\n# stamp probe\n' >> "$work/repo-copy/harnesses/pi.sh"
+check "an edited harness moves the stamp" test "$edited_image" != "$(repo_stamp)"
+
 # The payload guard refuses a credential-shaped name before a context exists.
 git init -q "$work/dirty-source"
 printf 'not a key\n' > "$work/dirty-source/server.pem"
 refute "a credential-shaped payload file refuses up" \
-  env PIEXT_REPO="$work/dirty-source" "$devbox" up sbcl "$project"
+  env PIEXT_REPO="$work/dirty-source" "$devbox" up default "$project"
 says "credential-shaped" "the refusal names the rule"
 
 # A missing checkout must not fail doctor — it breaks the build, not an invariant
 # — and a quoted HARNESS value must still select the agent.
-if PIEXT_REPO="$work/absent" "$devbox" doctor sbcl "$project" > "$work/out" 2>&1; then
+if PIEXT_REPO="$work/absent" "$devbox" doctor default "$project" > "$work/out" 2>&1; then
   pass=$((pass + 1)); printf 'ok    %s\n' "doctor passes with a missing source"
 else
   fail=$((fail + 1)); printf 'FAIL  %s\n' "doctor passes with a missing source"; sed 's/^/      /' "$work/out"
@@ -142,15 +156,15 @@ mkdir -p "$work/profiles"
 printf 'services:\n  devbox-base:\n    build:\n      args:\n        HARNESS: "pi"\n' > "$work/profiles/quoted.yaml"
 DEVBOX_PROFILES_DIR="$work/profiles" "$devbox" doctor quoted "$project" > "$work/out" 2>&1 || true
 says "harness pi" "a quoted HARNESS still selects the agent"
-XDG_STATE_HOME="$work/doctor-state" "$devbox" doctor sbcl "$project" > "$work/out" 2>&1 || true
+XDG_STATE_HOME="$work/doctor-state" "$devbox" doctor default "$project" > "$work/out" 2>&1 || true
 check "doctor writes no payload state" test ! -e "$work/doctor-state/devbox/contexts"
 
 echo "--- an agent box (criteria 1, 2)"
-# Dropping the tag forces the "no image yet" branch; the layers stay cached, so
-# this also picks up a change to this repo's own Dockerfile or harness, which the
-# stamp deliberately does not cover (A8).
-docker rmi devbox/dev-sbcl:local >/dev/null 2>&1 || true
-check "up sbcl materialises the payload and builds" "$devbox" up sbcl "$project"
+# Dropping the tag forces the "no image yet" branch; the layers stay cached, so this
+# also picks up a change to this repo's own Dockerfile or harness — which the stamp
+# now covers on its own (ADR 0003), so the drop is belt-and-braces here.
+docker rmi devbox/dev-default:local >/dev/null 2>&1 || true
+check "up default materialises the payload and builds" "$devbox" up default "$project"
 says "agent stamp" "up reports the stamp it built"
 box=$(container "$project")
 check "the box is running" test -n "$box"
@@ -167,7 +181,7 @@ check "no package comes from a registry" \
   sh -c "! docker exec '$box' pi list | grep '^    ' | grep -qv '^    /opt/devbox/agent/'"
 check "no credential-shaped filename under /opt/devbox/agent" \
   sh -c "! docker exec '$box' find /opt/devbox/agent \\( -name .env -o -name '.env.*' -o -name '*.pem' -o -name '*.key' -o -name '*.p12' -o -name 'id_rsa*' -o -name 'id_ed25519*' \\) -print | grep ."
-docker run --rm --network none --entrypoint pi devbox/dev-sbcl:local --offline -p hi > "$work/out" 2>&1 || true
+docker run --rm --network none --entrypoint pi devbox/dev-default:local --offline -p hi > "$work/out" 2>&1 || true
 says "No API key" "pi starts offline and stops at the missing key"
 absent 'failed to (load|install)|extension error' "no package or extension load error"
 
@@ -242,18 +256,100 @@ check "the write landed" sh -c "docker exec '$box' cat /root/probe | grep -qx ok
 # can pin is the configuration that makes it possible, and the extension's own suite pins
 # the gate behaviour (`pi-permissions-system/test/yolo-unattended.test.ts`).
 
-echo "--- the stamp is what up compares (criterion 6)"
-image_stamp=$(docker image inspect devbox/dev-sbcl:local --format '{{ index .Config.Labels "devbox.agent.stamp" }}')
+echo "--- the toolchain (plan 0005: criteria 2, 3, 5, 6, 7, 9)"
+# Everything here runs on a non-login shell: ~/.zshenv is zsh-only and pi's bash
+# tool is not zsh, so a tool that answers only under zsh is not in the box.
+# `|| true`: under `set -e` this helper must not abort the suite — qlot --version
+# exits 255 on SBCL 2.6.9 while printing the right answer (plan 0005 F26).
+boxrun() { docker exec "$box" sh -c "$1" > "$work/out" 2>&1 || true; }
+
+boxrun 'sbcl --version'
+says "SBCL 2.6" "sbcl is the current upstream release, not the distribution's 2.2.9"
+check "exactly one SBCL, and it is the one built into the image" \
+  sh -c "docker exec '$box' sh -c 'test \"\$(command -v sbcl)\" = /usr/local/bin/sbcl'"
+boxrun 'slr version'; says "slr" "slr answers"
+# qlot 1.8.4 on SBCL 2.6.9 prints its version and then exits 255; the status is
+# cosmetic, so this reads the output and the functional check below proves it works.
+boxrun 'qlot --version'; says "Qlot 1.8.4" "qlot is the pinned release"
+boxrun 'ocicl version'; says "ocicl version:   2.21.0" "ocicl is the pinned release"
+boxrun 'ros --version'; says "roswell 26" "roswell is the pinned release"
+boxrun 'node --version'; says "v26." "node is the current LTS"
+boxrun 'playwright --version'; says "1.65.1" "playwright is the pinned release"
+boxrun 'jq --version'; says "jq-1.8.2" "jq is the upstream binary, not the distribution's 1.7"
+for probe in 'python3 --version' 'make --version' 'cc --version' 'psql --version' 'rg --version'; do
+  check "$probe" docker exec "$box" sh -c "$probe"
+done
+
+# Criterion 3, with its falsifier: the load is project-local, so moving `.qlot/`
+# away must break it. The global quicklisp is what would otherwise mask a failure.
+mkdir -p "$project/qlprobe"
+printf 'ql alexandria\n' > "$project/qlprobe/qlfile"
+check "qlot installs project-locally" \
+  docker exec "$box" sh -c "cd '$project/qlprobe' && qlot install"
+check ".qlot lands on the host" test -d "$project/qlprobe/.qlot"
+check "the project-local dist resolves the library" \
+  docker exec "$box" sh -c "cd '$project/qlprobe' && qlot exec sbcl --non-interactive \
+    --no-userinit --no-sysinit --eval '(ql:quickload :alexandria)' --eval '(princ \"project-local-ok\")'"
+says "project-local-ok" "the dependency came from .qlot, with the global quicklisp suppressed"
+docker exec "$box" sh -c "cd '$project/qlprobe' && mv .qlot /tmp/qlot-away"
+refute "without .qlot the same load fails" \
+  docker exec "$box" sh -c "cd '$project/qlprobe' && qlot exec sbcl --non-interactive \
+    --no-userinit --no-sysinit --eval '(ql:quickload :alexandria)'"
+docker exec "$box" sh -c "cd '$project/qlprobe' && mv /tmp/qlot-away .qlot"
+
+# Criterion 9 — the shared cache is a volume, so the symlinks `.qlot/` holds into
+# /root/.cache/qlot resolve again after the container is recreated. `down` keeps
+# that volume: only the slr one is removed without --purge.
+check "the qlot cache is a volume" \
+  sh -c "docker inspect '$box' --format '{{range .Mounts}}{{.Destination}} {{end}}' | grep -q /root/.cache/qlot"
+cat > "$project/cache-probe.sh" <<'PROBE'
+t=$(readlink "$(find .qlot -type l | head -1)")
+case "$t" in /root/.cache/qlot/*) test -d "$t" ;; *) exit 1 ;; esac
+PROBE
+check "a .qlot entry links into the cache and the target resolves" \
+  docker exec "$box" sh -c "cd '$project/qlprobe' && sh '$project/cache-probe.sh'"
+find "$project" -maxdepth 1 -name 'cache-probe.sh' -delete
+
+# Criterion 5 — ocicl installs into the project and its runtime loads it; the
+# auto-download gate is what makes the second half pass and the third fail.
+mkdir -p "$project/ocproj"
+touch "$project/ocproj/ocicl.csv"
+check "ocicl installs into the project" \
+  docker exec "$box" sh -c "cd '$project/ocproj' && ocicl install str >/dev/null 2>&1"
+check "the installed system loads" \
+  docker exec "$box" sh -c "cd '$project/ocproj' && sbcl --non-interactive \
+    --eval '(asdf:load-system :str)' --eval '(princ \"ocicl-ok\")'"
+says "ocicl-ok" "a project with ocicl.csv resolves a missing dependency"
+refute "a directory without ocicl.csv does not auto-download" \
+  docker exec "$box" sh -c "cd '$project' && sbcl --non-interactive \
+    --eval '(asdf:load-system :str)'"
+
+# Criterion 6 — Roswell runs Lisp through the system SBCL, never a second impl.
+printf '(format t "ros-ok~%%")\n' > "$project/ros-probe.lisp"
+check "roswell runs a Lisp file" docker exec "$box" sh -c "cd '$project' && ros -L sbcl --load ros-probe.lisp"
+says "ros-ok" "roswell drives the system SBCL"
+check "roswell installed no implementation store of its own" \
+  sh -c "! docker exec '$box' sh -c 'ls /root/.roswell/impls/*/*/*/sbcl-bin 2>/dev/null'"
+
+# Criterion 7 — slr is unrestricted: an unattended exec runs, and the policy file
+# that makes it so is the `enabled:false` one asserted above, not an absence.
+check "slr evaluates in the box" \
+  docker exec "$box" sh -c "cd '$project' && slr '(princ (+ 1 1))'"
+
+find "$project/qlprobe" "$project/ocproj" -depth -delete 2>/dev/null || true
+find "$project" -maxdepth 1 -name 'ros-probe.lisp' -delete
+
+image_stamp=$(docker image inspect devbox/dev-default:local --format '{{ index .Config.Labels "devbox.agent.stamp" }}')
 check "the image carries the stamp as a label" test -n "$image_stamp"
-check "doctor reports the stamp the image carries" test "$image_stamp" = "$(stamp sbcl)"
-check "up reuses the image when the stamp has not moved" "$devbox" up sbcl "$project"
+check "doctor reports the stamp the image carries" test "$image_stamp" = "$(stamp default)"
+check "up reuses the image when the stamp has not moved" "$devbox" up default "$project"
 says "image reused" "the second up builds nothing"
 
 # Criterion 4's second half and the stamp's two other inputs, through the real
 # product path: a dirty source and DEVBOX_BROWSER=full must both reach the image,
 # and neither may be lost to a reuse decision.
 printf 'stamp-move-probe\n' >> "$work/piext/AGENTS.md"
-check "a moved stamp rebuilds the box" env DEVBOX_BROWSER=full "$devbox" up sbcl "$project"
+check "a moved stamp rebuilds the box" env DEVBOX_BROWSER=full "$devbox" up default "$project"
 says "devbox: building" "the rebuild is announced, not silent"
 box=$(container "$project")
 check "DEVBOX_BROWSER=full carries full chromium as well" \
@@ -261,7 +357,7 @@ check "DEVBOX_BROWSER=full carries full chromium as well" \
 check "the dirty edit of the second build is in the payload" \
   sh -c "docker exec '$box' grep -qx stamp-move-probe /opt/devbox/agent/pi-extensions/AGENTS.md"
 sed -i '' '/^stamp-move-probe$/d' "$work/piext/AGENTS.md"
-check "down removes the agent box" "$devbox" down sbcl "$project"
+check "down removes the agent box" "$devbox" down default "$project"
 check "no container left" test -z "$(container "$project")"
 
 echo "--- a none box carries no agent (criterion 7)"
