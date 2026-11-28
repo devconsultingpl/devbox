@@ -18,7 +18,7 @@
 set -eu
 
 node_version=26.13.1
-pi_version=1.6.1
+pi_version=1.7.0
 playwright_version=1.65.1
 # Pinned to the current upstream releases, not the versions that were current when
 # this script was written (plan 0005 D9). node 26 needs libatomic1 in the image.
@@ -137,7 +137,6 @@ JSON
 cat > /root/.pi/agent/settings.json <<'JSON'
 {
   "defaultProjectTrust": "always",
-  "enableInstallTelemetry": false,
   "packages": [
     "/opt/devbox/agent/pi-extensions/packages/flow",
     "/opt/devbox/agent/pi-extensions/packages/flow-workflow",
