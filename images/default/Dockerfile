@@ -21,6 +21,12 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 # libc6-dev is explicit: under --no-install-recommends `gcc` alone ships no libc
 # headers, and the SBCL build fails on `stdio.h` (measured 2026-11-26).
+#
+# The compiler and the dev headers stay in the shipped layer on purpose (decided
+# 2026-11-27): they cost ~250 MB and buy `npm rebuild`, CFFI-based Lisp libraries and
+# `pip install` of anything with a C extension. Removing them turns the first such
+# build into a mid-session stall plus an image rebuild, which is the trade this box
+# refuses. libssl-dev and libpq-dev are here for the same reason.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       sbcl python3 python3-pip python3-venv \

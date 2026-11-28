@@ -40,6 +40,13 @@ If a step seems to need an exception, **stop and ask** — never "temporarily to
 - **Budget:** the file list and each file's line budget are binding — write to the budget
   and `wc -l` right after the file, trim comments before content, and amend the row rather
   than growing silently. Exceeding either needs approval first.
+- **Builds:** a recipe earns its place in a plan or a profile only after it built once:
+  keep the candidate `RUN` lines in a throwaway `.scratch/` Dockerfile, build, then copy in
+  what passed. Documented flags are not measured flags — plan 0005 shipped four wrong
+  recipes written from docs, and four more surfaced during implementation.
+- **Comments:** `images/*` and `harnesses/*` carry decision comments by design — D-numbers,
+  ADR references, the measured failure that motivated a flag. They are budgeted content
+  here, not noise to trim.
 - **Records:** live text follows a rename or move (`grep -rn` the old name in the same
   commit) while amendments keep their original wording as history. A "verified" claim
   names the states tested — running/stopped/removed, clean/dirty — not just the happy path.
@@ -47,6 +54,10 @@ If a step seems to need an exception, **stop and ask** — never "temporarily to
   images; a surprising count is measurement interference until proven otherwise. Feed SQL and
   heredocs over stdin (`printf … | docker exec -i … psql -f -`), never nested `sh -c` quoting
   — empty output ⇒ suspect the harness before the code.
+- **Long runs:** a suite takes minutes, not seconds (agent-image ~20). Run it in the
+  foreground with an explicit long timeout and `> /tmp/<name>.log`, then read the summary —
+  a `nohup`'d suite dies with the call that started it, and a truncated log reads like a
+  pass that never happened.
 - **Docs:** do not edit architecture or conventions docs — propose the change instead.
 
 ## Host hygiene
@@ -68,6 +79,10 @@ redirection at a shared host path; if one could have been written, verify it was
   Without buildx, `docker build` silently uses the legacy builder, which parses heredocs and
   writes **empty** files — an empty in-image file means the wrong builder, not a wrong
   Dockerfile.
+- A hand-run build needs the two exports `bin/devbox` sets for itself:
+  `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock` and
+  `DOCKER_CONFIG=$HOME/.local/state/devbox/docker` — the second is what puts buildx on
+  the CLI's path, and picking a `DOCKER_CONFIG` from the air builds with the legacy builder.
 - `slr`'s source is private while this repo is public, so `images/default` takes it as a
   build context from `~/.cache/devbox/slr-src` (`SLR_SRC`, defaulted in `bin/devbox`).
 - `slr` runs in-container against **SBCL 2.6.9 built from source** (`./install.sh
@@ -75,19 +90,19 @@ redirection at a shared host path; if one could have been written, verify it was
   with the distribution's 2.2.9 and purges it afterwards. virtiofs makes
   listing `.slr/` error `EINVAL` on the socket node, the host cannot reach the container's
   listener, and host-side and container `slr` on one project interfere via the shared
-  `.slr/` markers. `.slr/` is a volume under the worktree's own path, named per worktree.
+  `.slr/` markers. `.slr/` is a volume under the worktree's own path, named per worktree —
+  and a project that *tracks* `.slr/` files shows them deleted in-box, because the volume
+  hides them (devconsulting.pl tracks five). Untrack them; the volume is not going away.
 - A worktree's `.git` is a file naming an absolute gitdir, and `<gitdir>/gitdir` points
   back absolutely; mounting only the worktree gives `fatal: not a git repository`. The
   box therefore mounts the worktree and the repository's gitdir at those same host paths.
-- The agent payload is built from two host checkouts (`PIEXT_REPO`, `SKILLSET_REPO`),
-  materialised by `up` — into `~/.local/state/devbox/contexts/<name>.<digest>`, one
-  directory per content digest so a concurrent run cannot rewrite what a build is
-  reading — and by `doctor`, which materialises into a throwaway root instead,
-  by
-  `git ls-files --cached --others --exclude-standard`, and identified by a stamp —
-  per source, commit plus a digest of that file set — written to
-  the image label `devbox.agent.stamp` (and a `/opt/devbox/agent/SOURCES` record the
-  CLI does not read back). The stamp also covers the harness name, the browser mode
+- The agent payload is built from two host checkouts (`PIEXT_REPO`, `SKILLSET_REPO`) by
+  git's include rule, `git ls-files --cached --others --exclude-standard`, and identified
+  by a stamp — per source, commit plus a digest of that file set — written to the image
+  label `devbox.agent.stamp` (and a `/opt/devbox/agent/SOURCES` record the CLI does not
+  read back). `up` materialises into `~/.local/state/devbox/contexts/<name>.<digest>`, one
+  directory per content digest so a concurrent run cannot rewrite what a build is reading;
+  `doctor` materialises into a throwaway root instead. The stamp also covers the harness name, the browser mode
   and a digest of the toolchain layer — the profile, every `images/*/Dockerfile` and
   every `harnesses/*.sh` — so a version pin, an apt package or
   `DEVBOX_BROWSER=full` rebuilds (ADR 0003). `up` rebuilds exactly when it moves;
@@ -102,8 +117,7 @@ redirection at a shared host path; if one could have been written, verify it was
   installed with `INSTALL_SYMLINKS=1`, since git's default hardlinks become full
   copies under `COPY --from` (131 MB measured). Every layer is cached
   until its own pin moves, and the pins are in the stamp (ADR 0003), so a routine
-  `up` pays none of it. `base`+harness was 2.03 GB / 1 m 48 s before this image
-  existed (2026-11-14). The browser is Playwright's `chromium-headless-shell`
+  `up` pays none of it. The browser is Playwright's `chromium-headless-shell`
   only, pinned at `/opt/devbox/browser/headless_shell` and exported to the container
   as `PI_PLAYWRIGHT_EXECUTABLE`; `DEVBOX_BROWSER=full` adds full chromium for headed
   work and is part of the stamp, so it rebuilds. `skillset sync` has no target filter, so the box

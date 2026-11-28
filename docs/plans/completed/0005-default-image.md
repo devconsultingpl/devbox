@@ -533,3 +533,11 @@ relative worktree, https clone). Image: **3.02 GB**, **718 s** of build steps.
 them, so `git status` in-box shows them as deleted. Pre-existing (the volume was
 already in the `sbcl` profile); it is a project-side decision — untrack `.slr/` or
 exclude it.
+
+### 2026-11-27 — retro amendment (post sign-off)
+
+The session-end retro added six comment lines to `images/default/Dockerfile` (146 → 152)
+recording *why* the compiler and dev headers stay in the shipped layer — the developer's
+answer to open question 1, previously only in this log, was worth nothing to someone
+editing the apt line and trimming for size. No behaviour change; the file's budget row
+above keeps its original wording as history.
