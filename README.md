@@ -356,10 +356,12 @@ allowlist exists (the Gondolin entry in `docs/plans/backlog.md`). A project that
 genuinely needs cloud access needs a scoped identity plus that egress layer, not a
 smarter prompt.
 
-**Unattended runs.** There is no supervisor yet: a box is interactive. Planning a
-change, building it, verifying it and reviewing it inside a box all work today, with
-you answering the agent's questions; plan-in, result-out without you is plan
-`0002`, not a shipped capability.
+**Questions inside a run.** [The walk-away loop](#the-walk-away-loop) asks nothing:
+`supervise` decomposes a plan that already carries acceptance criteria and stops after
+one line on a plan that does not, and `work` submits the run with no client attached.
+Settling a plan that is still short of a spec is `/sk-architect`'s job — inside the box,
+in the same session, before `/wf deliver` sees it — and a question the run raises after
+it has started is answered through `devbox attach`, never by the loop waiting.
 
 ## Host prerequisites
 
