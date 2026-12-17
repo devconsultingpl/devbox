@@ -54,6 +54,13 @@ $ devbox policy --list
 `<path>` is a repository root or a git worktree root. There is no `/workspace`:
 the working directory is the tree's own host path.
 
+Nothing installs `devbox`; a symlink on `PATH` is enough, and the CLI resolves it to
+the checkout before it reads anything else (`tests/cli.test.sh` holds that):
+
+```console
+$ ln -s ~/source/priv/devbox/bin/devbox ~/bin/devbox
+```
+
 Profiles live in `profiles/`:
 
 | Profile | Toolchain | Agent |
@@ -249,6 +256,26 @@ readable item rather than start a box that cannot think.
   `http://host.lima.internal:8999/<provider>` with `apiKey: "$DEVBOX_MODEL_TOKEN"`. A
   provider-level `baseUrl`/`apiKey` keeps each built-in model catalog and changes only
   the endpoint and the credential.
+- **Which model, and on whose budget.** A session starts on `deepseek-flash`
+  (`defaultProvider`/`defaultModel` in the harness's `settings.json`) instead of pi's
+  automatic pick, and everything downstream inherits it: flow resolves a stage with no
+  routing entry to `undefined` and runs it on the session's model, and the agent
+  definitions name no model. Both ids are the ones `pi-ai` ships at the pinned
+  `pi_version`; a bump moves the catalogue and can retire an id, which the stamp turns
+  into a rebuild rather than a silent no-op (measured 2026-12-08: both answer 200
+  through the proxy).
+- **Routing is copied, never second-guessed.** `up`, `shell`, `work` and `attach` copy
+  `~/.config/flow/models.json` (`FLOW_MODELS_FILE` overrides the path) into the box, so
+  the model choices you accepted with `/flow-models` are the ones `wf deliver` uses.
+  Copied rather than baked on purpose — a host file digested into the stamp would
+  rebuild an image for a 200-byte edit. The box's own `/root/.config/flow/models.json`
+  is seeded `{}`: with no host file every stage runs on the session model, and an empty
+  seed means there is no second copy of the policy to drift from the one you keep. A
+  path that is a link into a checkout works (one copy, one statement of intent); a link
+  whose target is gone, and a file that is not valid JSON, are both refused — flow
+  degrades bad JSON to *no overrides at all*, and a dangling link would leave the box on
+  a stale copy. `jq` is therefore needed by `up` as well as `doctor` when the file
+  exists.
 - `devbox down` deletes that one token file, so the token dies with the box while the
   proxy and the Keychain item stand. `bin/devbox-model-proxy stop` stops the listener;
   `up` starts it again.
@@ -396,6 +423,7 @@ older than 30 days. A silently stale cache means every box ships an old slr.
 | `harnesses/lib/agent-payload.sh` | materialising, guarding and stamping the agent's sources |
 | `images/payload-empty/` | the empty context a `none` build receives instead of them |
 | `tests/doctor.test.sh` | invariant tests, one per I1–I4 |
+| `tests/cli.test.sh` | the CLI resolves its own repo through a `PATH` symlink |
 | `tests/worktree.test.sh` | the worktree boundary end to end |
 | `tests/agent-image.test.sh` | the agent layer inside a real box |
 | `docs/plans/completed/` | the delivered specifications: `0001` runtime, `0003` worktrees, `0004` agent workstation |

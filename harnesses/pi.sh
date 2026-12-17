@@ -18,7 +18,7 @@
 set -eu
 
 node_version=26.13.1
-pi_version=1.8.0
+pi_version=1.10.0
 playwright_version=1.65.1
 # Pinned to the current upstream releases, not the versions that were current when
 # this script was written (plan 0005 D9). node 26 needs libatomic1 in the image.
@@ -107,8 +107,12 @@ ln -sf "$shell_bin" /opt/devbox/browser/headless_shell
 # floor with `yoloMode` absent; the suite asserts it no longer can.
 #
 # slr is a second, independent policy library rather than a pi package entry; it ships
-# `enabled: true` with every surface `ask`. In a box it is off by default: it would ask for
-# the same class of thing, and slr itself is trust-by-default (slr ADR 0019).
+# `enabled: true` with every surface `ask`. `enabled:false` is only the master switch —
+# it stops the service auto-activating, and leaves the five surfaces on their `ask`
+# defaults, so an activated tool still raises the y/s/n dialog (measured 2026-12-08:
+# `image.eval approval — connect 127.0.0.1 (network) → ask` in a box whose file said
+# `{"enabled": false}`). A box is the boundary, not a policy engine (ADR 0001), so the
+# surfaces are seeded `allow` as well.
 mkdir -p /root/.pi/agent/extensions/pi-permission-system
 cat > /root/.pi/agent/extensions/pi-permission-system/config.json <<'JSON'
 {
@@ -123,7 +127,16 @@ cat > /root/.pi/agent/extensions/pi-permission-system/config.json <<'JSON'
 JSON
 mkdir -p /root/.pi/agent/extensions/pi-permission-system-slr
 cat > /root/.pi/agent/extensions/pi-permission-system-slr/config.json <<'JSON'
-{ "enabled": false }
+{
+  "enabled": false,
+  "slr": {
+    "delete": "allow",
+    "network": "allow",
+    "exec": "allow",
+    "unclassified": "allow",
+    "fallback": "allow"
+  }
+}
 JSON
 
 # D1 — every package is a path inside this image, resolved without copying
@@ -137,6 +150,8 @@ JSON
 cat > /root/.pi/agent/settings.json <<'JSON'
 {
   "defaultProjectTrust": "always",
+  "defaultProvider": "deepseek",
+  "defaultModel": "deepseek-flash",
   "packages": [
     "/opt/devbox/agent/pi-extensions/packages/flow",
     "/opt/devbox/agent/pi-extensions/packages/flow-workflow",
@@ -149,7 +164,8 @@ cat > /root/.pi/agent/settings.json <<'JSON'
     "/opt/devbox/agent/pi-extensions/packages/pi-subagents",
     "/opt/devbox/agent/pi-extensions/packages/pi-playwright",
     "/opt/devbox/agent/pi-extensions/packages/pi-permission-system",
-    "/opt/devbox/agent/pi-extensions/packages/pi-slr-service"
+    "/opt/devbox/agent/pi-extensions/packages/pi-slr-service",
+    "/opt/devbox/agent/pi-extensions/packages/pi-slr-script"
   ],
   "defaultTools": [
     "+browser_navigate",
@@ -164,7 +180,8 @@ cat > /root/.pi/agent/settings.json <<'JSON'
     "+browser_evaluate",
     "+browser_tabs",
     "+browser_resize",
-    "+browser_close"
+    "+browser_close",
+    "+tool_search"
   ]
 }
 JSON
@@ -187,6 +204,24 @@ cat > /root/.pi/agent/models.json <<'JSON'
     }
   }
 }
+JSON
+
+# Model routing has exactly ONE statement of intent, and it is not here: the developer's
+# `~/.config/flow/models.json` is copied in at `up`/`shell`/`work`/`attach` (see
+# `refresh_flow_models` in bin/devbox) because the box cannot see the host's `~/.config`
+# (I1) and a host file digests into the stamp as a rebuild for a 200-byte edit.
+#
+# This seed is therefore empty on purpose. Anything pinned here would be a second copy of
+# that file with nothing keeping the two in step — the first routing change, or a model id
+# retired by a `pi_version` bump, would leave the fallback quietly disagreeing with what
+# was approved. With no host file, every stage runs on the session model, which is the
+# documented flow behaviour (`resolveStageModel` returns `undefined`).
+#
+# The catalogue these ids must come from is `pi-ai` at THIS pi_version, and the box's
+# session model is `defaultProvider`/`defaultModel` in the settings written below.
+mkdir -p /root/.config/flow
+cat > /root/.config/flow/models.json <<'JSON'
+{}
 JSON
 
 npm cache clean --force

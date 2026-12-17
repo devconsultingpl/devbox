@@ -213,6 +213,10 @@ for tool in browser_navigate browser_click browser_fill_form browser_type browse
   check "$tool is active before any /playwright" grep -q "\"$tool\"" "$work/tools"
 done
 check "the default tools are still active" grep -q '"bash"' "$work/tools"
+check "tool_search is active before any search" grep -q '"tool_search"' "$work/tools"
+docker exec "$box" pi --offline -e /tmp/active-tools.ts -p hi >/dev/null 2>&1 || true
+check "the slr_script awareness line is present at session start" \
+  sh -c "docker exec '$box' grep -rq 'slr-script-index' /root/.pi/agent/sessions"
 check "a headless browser screenshots a data: URL" \
   docker exec "$box" node -e '
     const { chromium } = require("/opt/devbox/agent/pi-extensions/node_modules/playwright-core");
@@ -239,13 +243,88 @@ check "the box config turns yoloMode on" \
   sh -c "docker exec '$box' grep -q yoloMode /root/.pi/agent/extensions/pi-permission-system/config.json"
 check "the box config turns the review log on" \
   sh -c "docker exec '$box' grep -q permissionReviewLog /root/.pi/agent/extensions/pi-permission-system/config.json"
-check "slr's policy library is seeded disabled" \
-  sh -c "docker exec '$box' cat /root/.pi/agent/extensions/pi-permission-system-slr/config.json | grep -qx '{ \"enabled\": false }'"
+check "slr's policy library is seeded without auto-activation" \
+  sh -c "docker exec '$box' grep -q '\"enabled\": false' /root/.pi/agent/extensions/pi-permission-system-slr/config.json"
+# The seed above stops auto-activation only; its five surfaces still default to `ask`,
+# which is a y/s/n dialog the moment the tool is used (measured 2026-12-08). Asserting
+# the file's text would pass with the dialog live, so the merged policy the gate itself
+# computes is what runs here.
+cat > "$project/slr-policy-probe.mjs" <<'JS'
+import { loadConfig } from "/opt/devbox/agent/pi-extensions/packages/pi-permission-system-slr/extensions/config.ts";
+const { slr } = loadConfig(process.cwd());
+const asks = Object.entries(slr).filter(([, v]) => v !== "allow").map(([k]) => k);
+console.log(asks.length ? `ASK ${asks.join(",")}` : "ALLOW");
+JS
+check "slr's merged policy allows every surface, so no dialog can be raised" \
+  docker exec "$box" sh -c "cd '$project' && node slr-policy-probe.mjs | grep -qx ALLOW"
 ( printf '{"id":"1","type":"bash","command":"rm -rf /tmp/devbox-probe && printf ok > /root/probe && echo DONE"}\n'; sleep 10 ) |
   docker exec -i "$box" pi --offline --mode rpc --no-session > "$work/rpc" 2>&1 || true
 check "an unattended rm -rf and an out-of-cwd write complete" \
   grep -q '"command":"bash".*"success":true' "$work/rpc"
 check "the write landed" sh -c "docker exec '$box' cat /root/probe | grep -qx ok"
+# A wrong model id, a typo'd key or a bad thinking level in the routing file is a
+# warning flow prints at load, not a failed stage: assert the load is clean rather than
+# asserting the file's text, which parses fine either way.
+check "the box starts on the cheap model" \
+  sh -c "docker exec '$box' grep -q '\"defaultModel\": \"deepseek-flash\"' /root/.pi/agent/settings.json"
+check "flow's routing file loads without a warning" \
+  sh -c "! grep -q '\[flow\] models' '$work/rpc'"
+
+# Model routing is the developer's, copied at start-up rather than baked, so the copy is
+# the behaviour under test — not the seed the image ships.
+printf '%s\n' '{"defaults":{"model":"deepseek/deepseek-v4-pro"}}' > "$work/flow-models.json"
+check "up copies the host's routing file" \
+  env FLOW_MODELS_FILE="$work/flow-models.json" "$devbox" up default "$project"
+check "it lands verbatim" \
+  sh -c "docker exec '$box' grep -q 'deepseek/deepseek-v4-pro' /root/.config/flow/models.json"
+printf '%s\n' 'not json at all' > "$work/flow-models-bad.json"
+refute "a malformed routing file refuses the copy" \
+  env FLOW_MODELS_FILE="$work/flow-models-bad.json" "$devbox" up default "$project"
+says "is not valid JSON" "the refusal says what is wrong with it"
+check "a refused file leaves the previous routing in place" \
+  sh -c "docker exec '$box' grep -q 'deepseek/deepseek-v4-pro' /root/.config/flow/models.json"
+
+# …and through a link, because keeping ONE copy of the policy means the host path is a
+# symlink into a checkout (`~/.config/flow/models.json` → `pi-extensions/config/flow/`).
+# `[ -f ]` and `< "$file"` dereference, so this must behave exactly like the plain file —
+# and a link whose target vanished must fail rather than leave the box on a stale copy.
+printf '%s\n' '{"defaults":{"model":"deepseek/deepseek-v4-flash"}}' > "$work/tracked-models.json"
+ln -s "$work/tracked-models.json" "$work/linked-models.json"
+check "up copies a symlinked routing file" \
+  env FLOW_MODELS_FILE="$work/linked-models.json" "$devbox" up default "$project"
+check "the link's content lands verbatim" \
+  sh -c "docker exec '$box' grep -q 'deepseek/deepseek-v4-flash' /root/.config/flow/models.json"
+mkdir -p "$work/tracked-dir"
+printf '%s\n' '{"defaults":{"model":"deepseek/deepseek-v4-pro"}}' > "$work/tracked-dir/models.json"
+ln -s "$work/tracked-dir" "$work/dir-link"
+check "up follows a symlinked directory" \
+  env FLOW_MODELS_FILE="$work/dir-link/models.json" "$devbox" up default "$project"
+check "the symlinked directory's file lands" \
+  sh -c "docker exec '$box' grep -q 'deepseek/deepseek-v4-pro' /root/.config/flow/models.json"
+ln -s "$work/flow-models-bad.json" "$work/linked-bad.json"
+refute "a malformed file is refused through the link too" \
+  env FLOW_MODELS_FILE="$work/linked-bad.json" "$devbox" up default "$project"
+says "is not valid JSON" "the refusal reads through the link"
+ln -s "$work/no-such-target.json" "$work/dangling-models.json"
+refute "a dangling link is refused, not skipped" \
+  env FLOW_MODELS_FILE="$work/dangling-models.json" "$devbox" up default "$project"
+says "dangling symlink" "the refusal names the link"
+
+# The second file of the same policy: pi-subagents' model rules decide what a spawned
+# agent may run on, and a malformed one reads as "nothing is implicitly allowed" — a
+# stall dressed as a config file.
+mkdir -p "$work/tracked-pi"
+printf '%s\n' '{"defaultModel":"deepseek/deepseek-flash","allowedModels":["deepseek/deepseek-flash"]}' \
+  > "$work/tracked-pi/subagents.json"
+ln -s "$work/tracked-pi" "$work/pi-link"
+check "up copies the subagent model policy" \
+  env PI_SUBAGENTS_FILE="$work/pi-link/subagents.json" "$devbox" up default "$project"
+check "it lands where pi-subagents reads it" \
+  sh -c "docker exec '$box' grep -q 'deepseek/deepseek-flash' /root/.pi/agent/subagents.json"
+printf '%s\n' 'nope' > "$work/bad-subagents.json"
+refute "a malformed subagent policy refuses the copy" \
+  env PI_SUBAGENTS_FILE="$work/bad-subagents.json" "$devbox" up default "$project"
+says "is not valid JSON" "the refusal names its problem too"
 
 # The behavioural half of this — a wrapper command (`find -exec`, `xargs`) raising no
 # dialog and landing a review row — is proven by a real unattended run and recorded in
@@ -331,8 +410,9 @@ says "ros-ok" "roswell drives the system SBCL"
 check "roswell installed no implementation store of its own" \
   sh -c "! docker exec '$box' sh -c 'ls /root/.roswell/impls/*/*/*/sbcl-bin 2>/dev/null'"
 
-# Criterion 7 — slr is unrestricted: an unattended exec runs, and the policy file
-# that makes it so is the `enabled:false` one asserted above, not an absence.
+# Criterion 7 — slr is unrestricted: an unattended exec runs, and no policy surface
+# can interrupt it — `enabled:false` only removes auto-activation, so the `allow` seed
+# asserted above is what makes this silent.
 check "slr evaluates in the box" \
   docker exec "$box" sh -c "cd '$project' && slr '(princ (+ 1 1))'"
 
